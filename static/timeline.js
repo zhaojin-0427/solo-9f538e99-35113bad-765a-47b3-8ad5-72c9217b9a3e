@@ -396,11 +396,96 @@
     return evalPieces(lightResult.auto_pieces || [], Math.max(0, Number(t) || 0));
   }
 
+  // --------------------------------------------------------------- charting
+  //
+  // The chart must not resample the timeline at a fixed rate: a short fade in
+  // one light would be missed once another light stretches the shared horizon,
+  // and a release whose start/end values happen to match would lose its
+  // interior hump.  Instead we emit a vertex at every real breakpoint:
+  //   * auto pieces (command start, fade end, interruption, hold start),
+  //   * phase boundaries (takeover / release / restore-to-auto instants),
+  //   * adaptive interior samples only inside release phases, where the blend
+  //     of a linear auto ramp and a linear progress factor is a quadratic and
+  //     can bow away from a straight chord.
+  //
+  // ``maxError`` is the permitted deviation (in brightness percentage points)
+  // between the drawn chord and the exact engine value at the same instant.
+  // Midpoint refinement is exact for a quadratic, so this bounds the error.
+
+  function uniqueSortedTimes(times, eps) {
+    var sorted = times.slice().sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var i = 0; i < sorted.length; i++) {
+      if (!out.length || sorted[i] - out[out.length - 1] > (eps || 1e-7)) {
+        out.push(sorted[i]);
+      }
+    }
+    return out;
+  }
+
+  function chartSeries(lightResult, horizon, options) {
+    options = options || {};
+    var maxError = options.maxError === undefined ? 0.1 : Math.max(1e-6, options.maxError);
+    var H = Math.max(0, Number(horizon) || 0);
+    var eps = 1e-7;
+    var pieces = lightResult.auto_pieces || [];
+    var phases = lightResult.phases || [];
+
+    function autoAt(t) { return evalPieces(pieces, t); }
+    function actualAt(t) { return evalPhase(phaseAt(phases, t), pieces, t); }
+
+    function inRange(t) { return t > 0 && t < H; }
+
+    var autoMarks = [0, H];
+    pieces.forEach(function (p) {
+      if (inRange(p.t0)) autoMarks.push(p.t0);
+      if (inRange(p.t1)) autoMarks.push(p.t1);
+    });
+    autoMarks = uniqueSortedTimes(autoMarks, eps);
+
+    var auto = autoMarks.map(function (t) { return [t, autoAt(t)]; });
+
+    var marks = autoMarks.slice();
+    phases.forEach(function (p) {
+      if (inRange(p.t0)) marks.push(p.t0);
+      if (inRange(p.t1)) marks.push(p.t1);
+    });
+    marks = uniqueSortedTimes(marks, eps);
+
+    function appendRefined(out, a, fa, b, fb, depth) {
+      if (depth > 24) { out.push([b, fb]); return; }
+      var mid = (a + b) / 2;
+      var fm = actualAt(mid);
+      var chord = (fa + fb) / 2;
+      if (Math.abs(fm - chord) <= maxError) { out.push([b, fb]); return; }
+      appendRefined(out, a, fa, mid, fm, depth + 1);
+      appendRefined(out, mid, fm, b, fb, depth + 1);
+    }
+
+    var actual = [];
+    if (marks.length) {
+      actual.push([marks[0], actualAt(marks[0])]);
+      for (var i = 1; i < marks.length; i++) {
+        var a = marks[i - 1];
+        var b = marks[i];
+        var fa = actual[actual.length - 1][1];
+        var fb = actualAt(b);
+        var mid = (a + b) / 2;
+        var kind = phaseAt(phases, mid).kind;
+        if (kind === "release") appendRefined(actual, a, fa, b, fb, 0);
+        else actual.push([b, fb]);
+      }
+    }
+
+    return { actual: actual, auto: auto, breakpoints: marks, maxError: maxError, horizon: H };
+  }
+
   return {
     simulate: simulate,
     brightnessAt: brightnessAt,
     autoBrightnessAt: autoBrightnessAt,
     stateAt: stateAt,
+    chartSeries: chartSeries,
     // exported for tests
     _internal: { buildAutoPieces: buildAutoPieces, buildPhases: buildPhases, evalPieces: evalPieces }
   };

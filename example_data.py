@@ -28,7 +28,7 @@ t=6000 60
 from __future__ import annotations
 
 EXAMPLE_SCENARIO = {
-    "name": "交回中自动变化 + 再次接管（示例）",
+    "name": "交回中自动灯光变化 + 再次接管（示例）",
     "lights": [
         {
             "id": "front-a",
@@ -85,3 +85,79 @@ EXAMPLE_SCENARIO = {
          "text": "自动渐变完成，停在 60%。来回拖动时间轴，同一时刻结果始终一致。"},
     ],
 }
+
+# Second preset: the reported regression.  Two short 100ms fades in one light
+# disappear from its chart once the other light stretches the shared horizon
+# to 62s, even though the scrubber readout still shows them.
+STRETCHED_SCENARIO = {
+    "name": "场次拉长后短渐变仍在（示例）",
+    "lights": [
+        {
+            "id": "short-fade",
+            "name": "短渐变灯",
+            "auto": [
+                {"t": 0, "target": 20, "duration": 60000},
+                {"t": 1000, "target": 100, "duration": 100},
+                {"t": 1200, "target": 0, "duration": 100},
+                {"t": 3000, "target": 100, "duration": 100},
+                {"t": 3200, "target": 0, "duration": 100},
+            ],
+            "manual": [],
+        },
+        {
+            "id": "long-cmd",
+            "name": "长指令灯",
+            "auto": [{"t": 0, "target": 15, "duration": 60000}],
+            "manual": [],
+        },
+    ],
+    "walkthrough": [
+        {"t": 1050, "light": "short-fade", "expect": 50.167,
+         "text": "100ms 短渐变半途（场次已被另一盏灯拉长到 62s）：20%→100% 的中点附近。"},
+        {"t": 1100, "light": "short-fade", "expect": 100.0,
+         "text": "短渐变到顶 100%；曲线必须有这一折点，不能因共用时间轴而被抹平。"},
+        {"t": 1250, "light": "short-fade", "expect": 50.0,
+         "text": "100ms 短渐变下行半途 50%。"},
+        {"t": 3100, "light": "short-fade", "expect": 100.0,
+         "text": "第二段短渐变到顶；与游标读数一致（差 ≤0.5 个百分点）。"},
+    ],
+}
+
+# Third preset: equal start / end brightness, interior peak.  A chart that
+# only joins phase endpoints would draw a flat line and hide the hump.
+HUMP_SCENARIO = {
+    "name": "交回起止相同仍有峰谷（示例）",
+    "lights": [
+        {
+            "id": "hump",
+            "name": "峰谷灯",
+            "auto": [
+                {"t": 0, "target": 100, "duration": 2000},
+                {"t": 2000, "target": 0, "duration": 2000},
+            ],
+            "manual": [
+                {"t": 0, "kind": "takeover", "target": 50, "duration": 1},
+                {"t": 1000, "kind": "release", "duration": 2000},
+            ],
+        },
+    ],
+    "walkthrough": [
+        {"t": 1000, "light": "hump", "expect": 50.0,
+         "text": "交回起点：实际亮度 50%，与结束时相同。"},
+        {"t": 1500, "light": "hump", "expect": 56.25,
+         "text": "p=25%，自动亮度 75%：0.75×50 + 0.25×75 = 56.25%。"},
+        {"t": 2000, "light": "hump", "expect": 75.0,
+         "text": "p=50%，自动亮度 100%：途中峰值 75%。"},
+        {"t": 2500, "light": "hump", "expect": 68.75,
+         "text": "p=75%，自动亮度已回落至 75%：0.25×50 + 0.75×75 = 68.75%。"},
+        {"t": 3000, "light": "hump", "expect": 50.0,
+         "text": "交回结束：自动亮度 50%，与起点相同；峰谷靠途中的折点画出。"},
+    ],
+}
+
+PRESETS = {
+    "example": EXAMPLE_SCENARIO,
+    "stretched": STRETCHED_SCENARIO,
+    "hump": HUMP_SCENARIO,
+}
+

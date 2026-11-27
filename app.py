@@ -7,14 +7,14 @@ import os
 from flask import Flask, jsonify, render_template, request
 
 from engine import brightness_map, simulate
-from example_data import EXAMPLE_SCENARIO
+from example_data import EXAMPLE_SCENARIO, PRESETS
 
 app = Flask(__name__)
 
 
 @app.get("/")
 def index():
-    return render_template("index.html", example=EXAMPLE_SCENARIO)
+    return render_template("index.html", example=EXAMPLE_SCENARIO, presets=PRESETS)
 
 
 @app.get("/api/health")
@@ -25,6 +25,11 @@ def health():
 @app.get("/api/example")
 def get_example():
     return jsonify(EXAMPLE_SCENARIO)
+
+
+@app.get("/api/presets")
+def get_presets():
+    return jsonify(PRESETS)
 
 
 @app.post("/api/simulate")

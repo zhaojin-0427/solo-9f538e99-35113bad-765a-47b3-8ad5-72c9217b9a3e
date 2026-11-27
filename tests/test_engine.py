@@ -194,6 +194,100 @@ def test_retakeover_during_release_discards_rest_of_blend():
     assert B(res, 3000, "x") == pytest.approx(100.0)
 
 
+def test_release_blend_tracks_auto_edited_midway(example):
+    # Inserting an auto command that moves the auto curve *during* a release
+    # must change the actual (blended) brightness accordingly — the page
+    # redraws the actual curve from the same engine result.
+    res = simulate(example)
+    light = light_result(res)
+    base_2400 = brightness_at(light, 2400)
+    p = (2400 - 2000) / 2000
+    assert p == pytest.approx(0.2)
+    from engine import eval_pieces
+    assert eval_pieces(light["auto_pieces"], 2400) == pytest.approx(60.0)
+    assert base_2400 == pytest.approx((1 - p) * 20 + p * 60.0)  # 28.0
+
+    edited = copy.deepcopy(example)
+    for l in edited["lights"]:
+        if l["id"] == "front-a":
+            l["auto"].append({"t": 2200, "target": 100, "duration": 200})
+    res2 = simulate(edited)
+    assert res2["ok"], res2["errors"]
+    light2 = light_result(res2)
+    auto_2400 = eval_pieces(light2["auto_pieces"], 2400)
+    # default auto(2200)=80, the inserted command ramps 80 -> 100 by 2400,
+    # so the blend at 2400 rises from 28 to 0.8*20 + 0.2*100 = 36.
+    assert auto_2400 == pytest.approx(100.0)
+    assert brightness_at(light2, 2400) == pytest.approx((1 - p) * 20 + p * 100)
+    assert brightness_at(light2, 2400) != pytest.approx(base_2400)
+
+    # Removing the command restores the original blend exactly.
+    res3 = simulate(example)
+    assert brightness_at(light_result(res3), 2400) == pytest.approx(base_2400)
+
+
+def test_retakeover_starts_from_blend_value(example):
+    # The second takeover at 3000 arrives half-way through the first release:
+    # its new fade must start from the blend value (10), not from the release
+    # start (20) nor from auto (0).
+    res = simulate(example)
+    light = light_result(res)
+    assert brightness_at(light, 3000) == pytest.approx(10.0)
+    assert brightness_at(light, 3001) == pytest.approx(10.0 + 70.0 / 1000, abs=1e-6)
+    assert state_at(light, 3000) == "manual_fade"
+    # The blend just before the takeover approaches the same 10 value, so the
+    # new fade joins the mixed curve continuously.
+    assert brightness_at(light, 2999) == pytest.approx(
+        (1 - 999 / 2000) * 20 + (999 / 2000) * 0.1, abs=1e-6)
+    assert abs(brightness_at(light, 2999) - 10.0) < 0.06
+
+
+def test_release_with_equal_endpoint_brightness_has_interior_hump():
+    # Start = end = 50 but the auto curve bows up in between, so the blended
+    # actual curve has an interior peak.  A chart that only joins endpoints
+    # would draw a flat line and hide it.
+    res = simulate({"lights": [{
+        "id": "x",
+        "auto": [
+            {"t": 0, "target": 100, "duration": 2000},
+            {"t": 2000, "target": 0, "duration": 2000},
+        ],
+        "manual": [
+            {"t": 0, "kind": "takeover", "target": 50, "duration": 1},
+            {"t": 1000, "kind": "release", "duration": 2000},
+        ],
+    }]})
+    assert res["ok"], res["errors"]
+    light = light_result(res, "x")
+    start = brightness_at(light, 1000)
+    end = brightness_at(light, 3000)
+    assert start == pytest.approx(50.0)
+    assert end == pytest.approx(50.0)
+    assert brightness_at(light, 2000) == pytest.approx(75.0)
+    # p=.25 at 1500, auto=75: .75*50 + .25*75 = 56.25
+    assert brightness_at(light, 1500) == pytest.approx(56.25)
+
+
+def test_long_shared_horizon_keeps_short_auto_fade_semantics():
+    # A 100ms fade must stay visible/deterministic even when another light
+    # stretches the shared horizon to 62s.
+    res = simulate({"lights": [
+        {"id": "short", "auto": [
+            {"t": 1000, "target": 100, "duration": 100},
+            {"t": 1200, "target": 0, "duration": 100},
+        ]},
+        {"id": "long", "auto": [{"t": 0, "target": 20, "duration": 60000}]},
+    ]})
+    assert res["horizon"] == 62000
+    assert brightness_at(light_result(res, "short"), 1050) == pytest.approx(50.0)
+    assert brightness_at(light_result(res, "short"), 1100) == pytest.approx(100.0)
+    assert brightness_at(light_result(res, "short"), 1250) == pytest.approx(50.0)
+    # The auto pieces expose the exact breakpoints the chart draws.
+    pieces = light_result(res, "short")["auto_pieces"]
+    edges = {p["t0"] for p in pieces} | {p["t1"] for p in pieces}
+    assert {1000, 1100, 1200, 1300}.issubset(edges)
+
+
 def test_second_light_independence(example):
     res = simulate(example)
     # top-b: takeover at 2500 from auto=80 ->10/500ms
@@ -360,6 +454,27 @@ def test_health_and_example_endpoints(client):
     assert client.get("/api/health").get_json()["ok"] is True
     ex = client.get("/api/example").get_json()
     assert ex["lights"] and ex["walkthrough"]
+
+
+def test_presets_endpoint_is_consistent(client):
+    presets = client.get("/api/presets").get_json()
+    assert set(presets) == {"example", "stretched", "hump"}
+    for key, preset in presets.items():
+        res = simulate(preset)
+        assert res["ok"], (key, res["errors"])
+        for step in preset["walkthrough"]:
+            light = light_result(res, step["light"])
+            assert brightness_at(light, step["t"]) == pytest.approx(
+                step["expect"], abs=1e-3), (key, step["t"])
+
+    assert simulate(presets["stretched"])["horizon"] == 62000
+    hump = light_result(simulate(presets["hump"]), "hump")
+    assert brightness_at(hump, 1000) == pytest.approx(50.0)
+    assert brightness_at(hump, 2000) == pytest.approx(75.0)
+    assert brightness_at(hump, 3000) == pytest.approx(50.0)
+
+    html = client.get("/").get_data(as_text=True)
+    assert "window.__PRESETS__" in html and "preset-select" in html
 
 
 def test_simulate_endpoint(client, example):

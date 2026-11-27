@@ -4,19 +4,22 @@
 
   var Timeline = window.Timeline;
   var INITIAL_EXAMPLE = window.__EXAMPLE__ || { lights: [], walkthrough: [] };
+  var PRESETS = window.__PRESETS__ || { example: INITIAL_EXAMPLE };
 
   var uidSeq = 0;
   function nextUid() { uidSeq += 1; return "u" + Date.now().toString(36) + "_" + uidSeq; }
 
-  function cloneExample() {
-    var data = JSON.parse(JSON.stringify(INITIAL_EXAMPLE));
-    (data.lights || []).forEach(function (l) {
+  function cloneScenario(data) {
+    var out = JSON.parse(JSON.stringify(data || { lights: [], walkthrough: [] }));
+    (out.lights || []).forEach(function (l) {
       l.uid = nextUid();
       (l.auto || []).forEach(function (c) { c.uid = nextUid(); });
       (l.manual || []).forEach(function (m) { m.uid = nextUid(); });
     });
-    return data;
+    return out;
   }
+
+  function cloneExample() { return cloneScenario(INITIAL_EXAMPLE); }
 
   var state = {
     lights: [],
@@ -201,25 +204,30 @@
     return padT + (1 - Math.max(0, Math.min(100, b)) / 100) * (H - padT - padB);
   }
 
+  var MAX_CURVE_ERROR = 0.1; // percentage points between drawn chord and engine value
+
   function buildPaths(card) {
     var l = findSimLight(card.dataset.lightId);
     if (!l) return;
-    var W = 620, H = 190, N = 520;
+    var W = 620, H = 190;
+    var series = Timeline.chartSeries(l, sim.horizon, { maxError: MAX_CURVE_ERROR });
     var dActual = "", dAuto = "", dArea = "";
     var baseY = yForB(0, H);
-    for (var i = 0; i <= N; i++) {
-      var t = (sim.horizon * i) / N;
-      var x = xForT(t, W);
-      var ba = Timeline.brightnessAt(l, t);
-      var bAuto = Timeline.autoBrightnessAt(l, t);
-      var ya = yForB(ba, H);
-      var yAuto = yForB(bAuto, H);
+
+    series.actual.forEach(function (pt, i) {
+      var x = xForT(pt[0], W);
+      var ya = yForB(pt[1], H);
       dActual += (i === 0 ? "M" : "L") + x.toFixed(2) + " " + ya.toFixed(2);
-      dAuto += (i === 0 ? "M" : "L") + x.toFixed(2) + " " + yAuto.toFixed(2);
       if (i === 0) dArea = "M" + x.toFixed(2) + " " + baseY.toFixed(2) + " L" + x.toFixed(2) + " " + ya.toFixed(2);
       else dArea += " L" + x.toFixed(2) + " " + ya.toFixed(2);
-    }
-    dArea += " L" + xForT(sim.horizon, W).toFixed(2) + " " + baseY.toFixed(2) + " Z";
+    });
+    var lastX = xForT(sim.horizon, W).toFixed(2);
+    dArea += " L" + lastX + " " + baseY.toFixed(2) + " Z";
+
+    series.auto.forEach(function (pt, i) {
+      dAuto += (i === 0 ? "M" : "L") + xForT(pt[0], W).toFixed(2) + " " + yForB(pt[1], H).toFixed(2);
+    });
+
     $("[data-role=actual-path]", card).setAttribute("d", dActual);
     $("[data-role=actual-area]", card).setAttribute("d", dArea);
     $("[data-role=auto-path]", card).setAttribute("d", dAuto);
@@ -474,14 +482,27 @@
     }
   });
 
-  $("#btn-example").addEventListener("click", function () {
-    var ex = cloneExample();
-    state.lights = ex.lights || [];
-    state.walkthrough = ex.walkthrough || [];
+  var presetSelect = $("#preset-select");
+
+  function loadScenario(data) {
+    var copy = cloneScenario(data);
+    state.lights = copy.lights || [];
+    state.walkthrough = copy.walkthrough || [];
     state.time = 0;
     stopPlay();
     renderAll();
+  }
+
+  $("#btn-example").addEventListener("click", function () {
+    var key = presetSelect ? presetSelect.value : "example";
+    var preset = PRESETS[key] || INITIAL_EXAMPLE;
+    $("#wt-title").textContent = "演算脚本：" + (preset.name || "示例");
+    loadScenario(preset);
   });
+
+  if (presetSelect) {
+    presetSelect.addEventListener("change", function () { $("#btn-example").click(); });
+  }
 
   $("#btn-clear").addEventListener("click", function () {
     state.lights = [];

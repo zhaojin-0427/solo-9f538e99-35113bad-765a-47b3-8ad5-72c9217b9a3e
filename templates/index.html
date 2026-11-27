@@ -13,7 +13,14 @@
       <p class="subtitle">逐灯录入自动指令、接管与交回 · 时刻/时长为整数毫秒 · 拖动时间轴核对每盏灯的实际亮度</p>
     </div>
     <div class="top-actions">
-      <button id="btn-example" type="button" class="btn">载入示例</button>
+      <label class="preset-label">场景
+        <select id="preset-select" aria-label="载入预设场景">
+          <option value="example" selected>交回中自动变化 + 再次接管</option>
+          <option value="stretched">场次拉长后短渐变仍在</option>
+          <option value="hump">交回起止相同仍有峰谷</option>
+        </select>
+      </label>
+      <button id="btn-example" type="button" class="btn">载入场景</button>
       <button id="btn-add-light" type="button" class="btn btn-primary">＋ 添加灯具</button>
       <button id="btn-clear" type="button" class="btn btn-ghost">清空全部</button>
     </div>
@@ -48,12 +55,12 @@
     <div id="global-errors" class="global-errors" hidden></div>
     <div id="lights-grid" class="lights-grid" data-testid="lights-grid"></div>
     <div id="empty-state" class="empty-state" hidden>
-      <p>还没有灯具。点击右上角「＋ 添加灯具」开始录入，或「载入示例」直接演练。</p>
+      <p>还没有灯具。点击右上角「＋ 添加灯具」开始录入，或「载入场景」直接演练。</p>
     </div>
 
     <section class="walkthrough-panel" aria-labelledby="wt-title">
-      <h2 id="wt-title">示例演算脚本（交回中自动灯光变化 ＋ 再次接管）</h2>
-      <p class="wt-sub">点击任意一行跳转到对应时刻；「引擎实测」列由页面实时计算，可与手算预期对照。</p>
+      <h2 id="wt-title">演算脚本：交回中自动灯光变化 ＋ 再次接管</h2>
+      <p class="wt-sub">点击任意一行跳转到对应时刻；「引擎实测」列由页面实时计算，可与手算预期对照。右上角「场景」下拉可切换预设。</p>
       <div class="table-scroll">
         <table class="walkthrough-table" data-testid="walkthrough-table">
           <thead>
@@ -77,6 +84,9 @@
         <li>交回途中可以再次接管：交回立即终止，新渐变从该时刻的实际亮度（混合曲线的当前值）起步。</li>
         <li>交回进行中不能重复发起交回；如需重新交回，请先再次接管。没有接管记录的交回会被判定为非法并提示。</li>
         <li>时间线是录入数据的纯函数，不依赖拖动方向或历史，因此往返拖动结果一致；录入顺序也不影响结果（内部按时刻排序）。</li>
+        <li>曲线按真实折点绘制（指令起止、被打断处、相位边界、交回混合段的误差自适应加密点），
+          不做固定毫秒取样；任一时刻曲线与游标读数都等于同刻演算值（差 ≤0.5 个百分点）。
+          场次被别的灯拉长后，100ms 的短渐变仍会画出折点；交回起止亮度相同时，途中峰谷也会画出。</li>
       </ul>
     </details>
 
@@ -86,7 +96,7 @@
     </footer>
   </main>
 
-  <script>window.__EXAMPLE__ = {{ example | tojson }};</script>
+  <script>window.__EXAMPLE__ = {{ example | tojson }}; window.__PRESETS__ = {{ presets | tojson }};</script>
   <script src="{{ url_for('static', filename='timeline.js') }}"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
